@@ -2,48 +2,40 @@
 
 [Read the final report (PDF)](output/pdf/CS2_Match_Prediction_Final_Report.pdf)
 
-This project turns the two CS2 prediction brainstorms into a runnable Level 2
-Streamlit application plus an empirical backtest. The core modeling unit is one map. Map probabilities are
-then combined into BO1, BO3, or BO5 series probabilities.
+This project forecasts the winner and signed round margin of a professional
+Counter-Strike 2 map. It includes a historical backtest and a Streamlit dashboard
+for exploring map vetoes, BO1/BO3/BO5 series probabilities, and lineup changes.
 
-The current version incorporates the professor's main feedback: in addition to
-binary win/loss probability, the system predicts map-level round difference and
-reports an interpretable reference score. Historical score spread, dominating
-rate, close-game rate, score volatility, and score trend are included as
-leakage-safe features.
+## Backtest results
 
-## What is implemented
+The dataset starts at the CS2 release cutoff of 2023-09-27. CS2's MR12 format
+and gameplay changes affect the comparability of CS:GO scores and team
+histories. After cleaning, the retained sample contains 10,030 maps from
+4,041 series, with 1,498 maps in the later evaluation set.
 
-- Team strength: Elo, Glicko, recent form, and recent round differential.
-- Editable five-player prediction rosters: choose players across teams for
-  transfer/stand-in scenarios (for example, add jL to Vitality).
-- Roster inputs: player rating, ADR, KAST, KPR, DPR, balance, and continuity.
-- Map matchup: map win rate, recent map form, experience, pick/ban behavior,
-  and T/CT side performance.
-- Post-veto prediction from known, ordered maps.
-- Pre-veto prediction by simulating likely ordered map sets from pick/ban rates.
-- Exact dynamic-programming series engine for BO1, BO3, and BO5.
-- A transparent prototype probability model that can be replaced by a fitted
-  scikit-learn logistic regression once historical data is collected.
-- Chronological training/evaluation script with log loss, Brier score,
-  ROC-AUC, accuracy, and calibration output.
-- A parallel round-difference regression model evaluated with MAE, RMSE, and
-  R-squared, plus a consistency check against the win-probability direction.
-- A dataset builder that restricts raw history to every available CS2 S-Tier
-  and A-Tier event from 2023-09-27 onward and writes a coverage audit.
-- A leakage-safe empirical backtest on 10,030 orientation-validated CS2 maps from 4,041 matches,
-  which writes test predictions, metrics, and figures to `output/empirical/`.
-- A public-API benchmark against pre-start Polymarket and Kalshi map prices on
-  platform-specific identical-map samples.
+| Target | Model | Benchmark | Later evaluation |
+| --- | --- | --- | --- |
+| Map win probability | Logistic regression with Elo and score history | Elo-only logistic regression | Log loss 0.665 vs. 0.673 |
+| Signed round margin | Ridge regression | Constant zero margin | MAE 5.11 vs. 5.43 rounds |
 
-The included 12-team / 60-player CSV values are **illustrative demo data**, not
-a current scraped HLTV dataset and not betting advice. Full-event coverage is
-provided by the import pipeline; it is not falsely represented by the demo.
+The expanded model uses 17 inputs: the pre-series Elo gap plus differences
+in rolling overall and map-specific history, including score spread, dominant
+wins, close games, and margin volatility. Kalshi and Polymarket each had lower
+log loss than the model on their respective full matched samples of 316 and
+301 maps.
+
+## Dashboard
+
+The app uses fixed prototype weights and illustrative team and player profiles.
+It supports editable five-player lineups, map and side matchups, and reference
+scores derived from the estimated round margin. Roster features summarize
+player ratings, lineup balance, ADR, KAST, kills per round, and deaths per round.
+These roster inputs are used for dashboard scenarios. The historical backtest
+uses team Elo and score history.
 
 ## Run the dashboard
 
 ```bash
-cd cs2_prediction_app
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -95,19 +87,21 @@ git lfs pull --include='data/csgopred.db'
 cd ../..
 python empirical_backtest.py
 python market_benchmark.py
-python generate_final_report.py
 ```
 
-The retained sample covers 10,030 valid maps from 2023-10-25 through
-2026-10-24. Series totals are used to detect and correct source rows whose map
-score order is reversed relative to Team A/Team B; incomplete or ambiguous
-series are excluded. The split is chronological by match: 70% train, 15% validation,
-and 15% test. All maps in one BO series use the same pre-series history, so a
-later map cannot learn from an earlier map in the same match. The current
-test set contains 1,498 maps. Exact 2026 event names are matched to Liquipedia's
-S/A catalogs, with qualifiers excluded. Public Polymarket and Kalshi histories
-are matched by canonical team pair, date, and map order; the latest price at or
-before scheduled start is retained.
+The scripts write metrics, predictions, and figures to `output/empirical/`.
+The earlier 70% and next 15% of matches are combined for fitting. The latest
+15% are used for evaluation. All maps in a series use the same pre-series
+history. The source has date-only test timestamps, and match IDs resolve
+same-day ordering, so the exact within-day sequence is uncertain. The retained
+sample runs from 2023-10-25 to 2026-10-24. Exact 2026 event names are matched to
+Liquipedia S/A catalogs for subgroup analysis. Market prices are matched by
+canonical team pair, map order, and date within one day, using the latest
+observation at or before the recorded scheduled start.
+
+The repository includes the edited final report. Running
+`generate_final_report.py` at the repository root generates an earlier report
+layout and overwrites the checked-in PDF path.
 
 ## Editable prediction rosters
 
@@ -115,12 +109,11 @@ Open **Prediction roster scenario** above the map selectors. Remove a default
 player, then add another player from the global pool. Each side must contain
 exactly five unique players, and one player cannot appear for both teams.
 
-The roster editor changes only the current prediction. It never overwrites the
-historical roster used for an old training row.
+The roster editor updates the selected dashboard scenario.
 
 ## Build the full CS2 S/A-tier history
 
-The production sample is every available completed map from Liquipedia-defined
+The separate dataset builder filters supplied records to Liquipedia-defined
 S-Tier and A-Tier CS2 events beginning on or after 2023-09-27. Keep raw tables
 normalized (`events`, `matches`, `maps`, `rosters`, `player_match_stats`,
 `player_map_stats`, `team_rankings`, and `vetoes`), then construct one
@@ -177,8 +170,8 @@ loaded by calling `FittedMapModel.load(...)` in `app.py`.
    behavior.
 4. Tournament prestige, prize pool, media sentiment, and prediction-market
    probability are excluded from the core model.
-5. Event tier selects the historical sample but is not itself used as a model
-   feature.
+5. Event tier defines the reported 2026 subgroup and is excluded from the
+   backtest model inputs.
 6. A dominant win is initially defined as a round margin of at least seven;
    a close game has an absolute margin no greater than two. These thresholds
    should be sensitivity-tested on the real S/A-tier history.
